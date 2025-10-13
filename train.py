@@ -16,6 +16,44 @@ import contextlib
 import json
 from transformers.data import DataCollatorForSeq2Seq
 from tqdm import tqdm
+import datasets
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+import json
+import copy
+from torch.utils.data import Dataset
+from tqdm import tqdm
+from datasets import load_from_disk
+
+@dataclass
+class train_configy:
+    model_name: str="meta-llama/Llama-3.2-3B-Instruct"
+    tokenizer_name: str=None
+    run_validation: bool=True
+    batch_size_training: int=1
+    batching_strategy: str="packing" #alternative: padding
+    context_length: int=2048
+    gradient_accumulation_steps: int=1
+    gradient_clipping: bool = True
+    gradient_clipping_threshold: float = 1.0
+    num_epochs: int=4
+    max_train_step: int=0
+    max_eval_step: int=0
+    num_workers_dataloader: int=2
+    lr: float=1e-4
+    weight_decay: float=0.0
+    gamma: float= 0.85
+    seed: int=42
+    mixed_precision: bool=True
+    val_batch_size: int=1
+    output_dir: str = "./content/test_model1"
+    save_model: bool = True
+    save_metrics: bool = True # saves training metrics to a json file for later plotting
+    flop_counter: bool = False # Enable flop counter to measure model throughput, can not be used with pytorch profiler at the same time.
+    flop_counter_start: int = 3 # The step to start profiling, default is 3, which means after 3 steps of warmup stage, the profiler will start to count flops.
+    use_profiler: bool = False # Enable pytorch profiler, can not be used with flop counter at the same time.
+    profiler_dir: str = "./content/test_model1" # will be used if using profiler
+    dataset_save_path: str = "/scratch/svaidy33/gsm8k_processed1"
 
 def save_to_json(output_filename, train_step_loss, train_epoch_loss, train_step_ppl, train_epoch_ppl, val_step_loss, val_epoch_loss, val_step_ppl, val_epoch_ppl):
     metrics_data = {
@@ -30,38 +68,7 @@ def save_to_json(output_filename, train_step_loss, train_epoch_loss, train_step_
     }
     with open(output_filename, "w") as f:
         json.dump(metrics_data, f)
-
-
-class LengthBasedBatchSampler(torch.utils.data.BatchSampler):
-    def __init__(self, data_source, batch_size: int, drop_last: bool, shuffle: bool=True) -> None:
-        if isinstance(next(iter(data_source)), dict):
-            first_key = next(iter(next(iter(data_source)).keys()))
-            self.lengths = [len(d[first_key]) for d in data_source]
-        else:
-            self.lengths = [len(d) for d in data_source]
-        self.batch_size = batch_size
-        self.drop_last = drop_last
-        self.shuffle = shuffle
-
-    def __iter__(self):
-        ids = np.argsort(self.lengths, kind='mergesort')
-        if self.drop_last:
-            ids = ids[:len(ids) // self.batch_size * self.batch_size]
-
-        batches = [ids[i:i+self.batch_size] for i in range(0, len(ids), self.batch_size)]
-
-        if self.shuffle:
-            random.shuffle(batches)
-
-        for b in batches:
-            yield b
-
-    def __len__(self):
-        if self.drop_last:
-            return len(self.lengths) // self.batch_size
-        else:
-            return len(self.lengths) // self.batch_size + (len(self.lengths) % self.batch_size > 0)
-
+        
 def get_dataloader_kwargs(train_config, dataset, tokenizer, mode):
         kwargs = {}
         batch_size = train_config.batch_size_training if mode=="train" else train_config.val_batch_size
@@ -138,8 +145,6 @@ class ConcatDataset(Dataset):
 
     def __len__(self):
         return len(self.samples)
-
-
 
 def train(model, train_dataloader, eval_dataloader, tokenizer, optimizer, lr_scheduler, gradient_accumulation_steps, train_config, wandb_run=None):
     """
@@ -310,6 +315,7 @@ def train(model, train_dataloader, eval_dataloader, tokenizer, optimizer, lr_sch
         results["metrics_filename"] = metrics_filename
     return results
 
+
 def evaluation(model, train_config, eval_dataloader, local_rank, tokenizer, wandb_run):
     """
     Evaluates the model on the given dataloader
@@ -368,4 +374,61 @@ def evaluation(model, train_config, eval_dataloader, local_rank, tokenizer, wand
                         'eval/loss': eval_epoch_loss,
                     }, commit=False)
     return eval_ppl, eval_epoch_loss, val_step_loss, val_step_perplexity
+
+if __name__ == "__main__":
+    train_config = train_configy()
+    model_name = 'meta-llama/Llama-3.2-3B-Instruct'
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    model = AutoModelForCausalLM.from_pretrained(
+    model_name,
+    torch_dtype=torch.bfloat16,
+    device_map="cuda")
+    dataset = load_from_disk(train_config.dataset_save_path)
+    dataset_train, dataset_val = dataset.train_test_split(test_size=0.1, seed=42).values()
+    if train_config.batching_strategy == "packing":
+        dataset_train = ConcatDataset(dataset_train, chunk_size=train_config.context_length)
+
+    train_dl_kwargs = get_dataloader_kwargs(train_config, dataset_train, tokenizer, "train")
+
+    train_dataloader = torch.utils.data.DataLoader(
+    dataset_train,
+    num_workers=train_config.num_workers_dataloader,
+    pin_memory=True,
+    **train_dl_kwargs,)
+
+    eval_dataloader = None
+    if train_config.run_validation:
+        if train_config.batching_strategy == "packing":
+            dataset_val = ConcatDataset(dataset_val, chunk_size=train_config.context_length)
+
+        val_dl_kwargs = get_dataloader_kwargs(train_config, dataset_val, tokenizer, "val")
+
+        eval_dataloader = torch.utils.data.DataLoader(
+            dataset_val,
+            num_workers=train_config.num_workers_dataloader,
+            pin_memory=True,
+            **val_dl_kwargs,
+        )
+    optimizer = optim.AdamW(
+        model.parameters(),
+        lr=train_config.lr,
+        weight_decay=train_config.weight_decay,
+    )
+    scheduler = StepLR(optimizer, step_size=1, gamma=train_config.gamma)
+
+    results = train(
+    model,
+    train_dataloader,
+    eval_dataloader,
+    tokenizer,
+    optimizer,
+    scheduler,
+    train_config.gradient_accumulation_steps,
+    train_config,
+    None,
+    )
+
+
+
+    
 

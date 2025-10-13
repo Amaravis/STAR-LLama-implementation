@@ -1,3 +1,14 @@
+import datasets
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+import json
+import copy
+from torch.utils.data import Dataset
+from tqdm import tqdm
+from multiprocess import set_start_method
+from datasets import load_from_disk
+import statistics
+
 """
 def get_preprocessed_dataset(tokenizer,model):
     # Load dataset from Hugging Face
@@ -94,3 +105,28 @@ def get_preprocessed_dataset(tokenizer,model):
 
     return train_dataset#, val_dataset
 """
+
+if __name__ == "__main__":
+    save_path = "/scratch/svaidy33/gsm8k_processed"
+
+    tokenizer = AutoTokenizer.from_pretrained("meta-llama/Llama-3.2-3B-Instruct")
+    tokenizer.use_default_system_prompt = True
+    dataset = load_from_disk(save_path)
+    tot = 0 
+    lengths = []
+    for i in range(1000):
+        text_in  = tokenizer.decode(dataset[i]["input_ids"], skip_special_tokens=False)
+        seq_len = len(dataset[i]["input_ids"])
+        lengths.append(seq_len)
+        #tot+=len(dataset[i]["input_ids"])
+        #text_out = tokenizer.decode(dataset[i]["labels"], skip_special_tokens=True)
+        print(f"--- Example {i} ---")
+        print("Input:\n", text_in)
+        #print("Label:\n", text_out)
+
+    avg_len = statistics.mean(lengths)
+    std_len = statistics.stdev(lengths)
+    print(avg_len)
+    print(std_len)
+
+    print(len(dataset))
