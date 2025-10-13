@@ -60,6 +60,7 @@ def tokenize_add_label(sample,few_shot_data):
 
     correct = output_prediction.lower() == output_target.lower()
     #print(correct)
+    #print(output_target)
 
     if not correct:
         user_prompt = copy.deepcopy(few_shot_data)
@@ -82,6 +83,7 @@ def tokenize_add_label(sample,few_shot_data):
         reasoning_text, output_prediction = extract_reasoning_text(response)
 
     sample_output = [{"role" : "user" , "content" : f"{question}"}, {"role": "assistant", "content":f"{reasoning_text}\n#### {output_target}"}]
+    #print(sample_output)
     #print(sample_output)
     del user_prompt
     #user_prompt = user_prompt[:-1]
@@ -133,12 +135,25 @@ class ConcatDataset(Dataset):
 
 
 if __name__ == '__main__':
-    model_name = 'google/gemma-3-4b-it'
+    model_name = 'meta-llama/Llama-3.2-3B-Instruct'
     tokenizer = AutoTokenizer.from_pretrained(model_name)
     model = AutoModelForCausalLM.from_pretrained(
     model_name,
     torch_dtype=torch.bfloat16,
     device_map="cuda")
+    #dataset = datasets.load_dataset("openai/gsm8k", 'main', split="train",num_proc=8)
+
+    #with open("few_shot_examples.json", "r") as f:
+    #    few_shot_data = json.load(f)
+
+    #dataset = dataset["train"]
+    #dataset = dataset.select(range(100))
+
+    # Split the dataset into training and validation sets
+    #train_dataset, val_dataset = dataset.train_test_split(test_size=0.1, seed=42).values()
+    #train_dataset = train_dataset.map(tokenize_add_label, fn_kwargs={"few_shot_data":few_shot_data}, remove_columns=list(train_dataset.features)) 
+
+
     dataset = datasets.load_dataset("openai/gsm8k", 'main', streaming=True, split="train")
     train_dataset = ConcatDataset(dataset)
     #for x in train_dataset:
