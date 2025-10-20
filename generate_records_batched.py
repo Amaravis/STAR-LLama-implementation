@@ -53,7 +53,7 @@ def tokenize_add_label_batched(batch, few_shot_data, tokenizer, model):
         generated = model.generate(
             **inputs,
             max_new_tokens=512,
-            temperature=0.7,
+            temperature=0.1,
             do_sample=True,
             pad_token_id=pad_id,
             top_k=50,
@@ -100,7 +100,7 @@ def tokenize_add_label_batched(batch, few_shot_data, tokenizer, model):
             hint_generated = model.generate(
                 **hint_inputs,
                 max_new_tokens=512,
-                temperature=0.7,
+                temperature=0.1,
                 do_sample=True,
                 pad_token_id=pad_id,
                 top_k = 50,
@@ -152,7 +152,7 @@ if __name__ == "__main__":
     #torch_dtype=torch.bfloat16,
     #device_map="cuda")
     model = AutoModelForCausalLM.from_pretrained(
-    "/scratch/svaidy33/nlp_proj/content/test_model/epoch3",
+    "/scratch/svaidy33/nlp_proj/content/test_model_starlre-5/epoch2",
     device_map="cuda",
     )
     tokenizer.padding_side = "left"
@@ -168,17 +168,17 @@ if __name__ == "__main__":
     train_dataset = train_dataset.map(
     tokenize_add_label_batched,
     batched=True,
-    batch_size=4,           # tune
+    batch_size=8,           # tune
     fn_kwargs={"few_shot_data": few_shot_data, "tokenizer":tokenizer, "model":model},
     remove_columns=list(train_dataset.features),
     num_proc=None,              # single GPU-using process
     cache_file_name='/scratch/svaidy33/gsm8k_cache/map_cache.arrow',
-    writer_batch_size=4
+    writer_batch_size=8
     )
     print("processed")
 
 
-    save_path = "/scratch/svaidy33/gsm8k_processed1"
+    save_path = "/scratch/svaidy33/gsm8k_processed_star1"
     train_dataset.save_to_disk(save_path)
     print(f"Saved dataset to {save_path}")
 
