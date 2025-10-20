@@ -24,14 +24,16 @@ import copy
 from torch.utils.data import Dataset
 from tqdm import tqdm
 from datasets import load_from_disk
+import numpy as np
+import random
 
 @dataclass
 class train_configy:
     model_name: str="meta-llama/Llama-3.2-3B-Instruct"
     tokenizer_name: str=None
     run_validation: bool=True
-    batch_size_training: int=1
-    batching_strategy: str="packing" #alternative: padding
+    batch_size_training: int=8
+    batching_strategy: str="padding" #alternative: padding
     context_length: int=2048
     gradient_accumulation_steps: int=1
     gradient_clipping: bool = True
@@ -39,21 +41,21 @@ class train_configy:
     num_epochs: int=4
     max_train_step: int=0
     max_eval_step: int=0
-    num_workers_dataloader: int=2
-    lr: float=1e-4
+    num_workers_dataloader: int=4
+    lr: float=1e-5
     weight_decay: float=0.0
     gamma: float= 0.85
     seed: int=42
     mixed_precision: bool=True
-    val_batch_size: int=1
-    output_dir: str = "./content/test_model1"
+    val_batch_size: int=4
+    output_dir: str = "./content/test_model_starlre-5-2"
     save_model: bool = True
     save_metrics: bool = True # saves training metrics to a json file for later plotting
     flop_counter: bool = False # Enable flop counter to measure model throughput, can not be used with pytorch profiler at the same time.
     flop_counter_start: int = 3 # The step to start profiling, default is 3, which means after 3 steps of warmup stage, the profiler will start to count flops.
     use_profiler: bool = False # Enable pytorch profiler, can not be used with flop counter at the same time.
-    profiler_dir: str = "./content/test_model1" # will be used if using profiler
-    dataset_save_path: str = "/scratch/svaidy33/gsm8k_processed1"
+    profiler_dir: str = "./content/test_modelstarlre-5-2" # will be used if using profiler
+    dataset_save_path: str = "/scratch/svaidy33/gsm8k_processed_star1"
 
 def save_to_json(output_filename, train_step_loss, train_epoch_loss, train_step_ppl, train_epoch_ppl, val_step_loss, val_epoch_loss, val_step_ppl, val_epoch_ppl):
     metrics_data = {
@@ -73,6 +75,7 @@ def get_dataloader_kwargs(train_config, dataset, tokenizer, mode):
         kwargs = {}
         batch_size = train_config.batch_size_training if mode=="train" else train_config.val_batch_size
         if train_config.batching_strategy == "padding":
+            tokenizer.padding_side = "right"
             kwargs["batch_sampler"] = LengthBasedBatchSampler(dataset, batch_size, drop_last=True, shuffle=mode=="train")
             kwargs["collate_fn"] = DataCollatorForSeq2Seq(tokenizer)
         elif train_config.batching_strategy == "packing":
@@ -120,6 +123,36 @@ def profile(cfg, local_rank=None):
     else:
         torch_profiler = contextlib.nullcontext()
         yield None
+
+class LengthBasedBatchSampler(torch.utils.data.BatchSampler):
+    def __init__(self, data_source, batch_size: int, drop_last: bool, shuffle: bool=True) -> None:
+        if isinstance(next(iter(data_source)), dict):
+            first_key = next(iter(next(iter(data_source)).keys()))
+            self.lengths = [len(d[first_key]) for d in data_source]
+        else:
+            self.lengths = [len(d) for d in data_source]
+        self.batch_size = batch_size
+        self.drop_last = drop_last
+        self.shuffle = shuffle
+
+    def __iter__(self):
+        ids = np.argsort(self.lengths, kind='mergesort')
+        if self.drop_last:
+            ids = ids[:len(ids) // self.batch_size * self.batch_size]
+
+        batches = [ids[i:i+self.batch_size] for i in range(0, len(ids), self.batch_size)]
+
+        if self.shuffle:
+            random.shuffle(batches)
+
+        for b in batches:
+            yield b
+
+    def __len__(self):
+        if self.drop_last:
+            return len(self.lengths) // self.batch_size
+        else:
+            return len(self.lengths) // self.batch_size + (len(self.lengths) % self.batch_size > 0)
 
 class ConcatDataset(Dataset):
     def __init__(self, dataset, chunk_size=4096):
@@ -247,7 +280,7 @@ def train(model, train_dataloader, eval_dataloader, tokenizer, optimizer, lr_sch
 
                     pbar.set_description(f"Training Epoch: {epoch+1}/{train_config.num_epochs}, step {step}/{len(train_dataloader)} completed (loss: {loss.detach().float()})")
 
-                    if step % 50 == 0:
+                    if step % 400 == 0:
                         if train_config.run_validation:
                             eval_ppl, eval_epoch_loss, temp_val_loss, temp_step_perplexity = evaluation(model, train_config, eval_dataloader, local_rank, tokenizer, wandb_run)
                             if train_config.save_metrics:
@@ -383,6 +416,8 @@ if __name__ == "__main__":
     model_name,
     torch_dtype=torch.bfloat16,
     device_map="cuda")
+    tokenizer.pad_token = tokenizer.eos_token
+    model.config.pad_token_id = tokenizer.eos_token_id
     dataset = load_from_disk(train_config.dataset_save_path)
     dataset_train, dataset_val = dataset.train_test_split(test_size=0.1, seed=42).values()
     if train_config.batching_strategy == "packing":

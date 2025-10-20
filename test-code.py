@@ -107,7 +107,7 @@ def get_preprocessed_dataset(tokenizer,model):
 """
 
 if __name__ == "__main__":
-    save_path = "/scratch/svaidy33/gsm8k_processed"
+    save_path = "/scratch/svaidy33/gsm8k_processed_star1"
 
     tokenizer = AutoTokenizer.from_pretrained("meta-llama/Llama-3.2-3B-Instruct")
     tokenizer.use_default_system_prompt = True
