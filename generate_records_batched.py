@@ -6,6 +6,7 @@ import copy
 from torch.utils.data import Dataset
 from tqdm import tqdm
 from multiprocess import set_start_method
+from omegaconf import OmegaConf
 
 def extract_reasoning_text(response):
     reasoning_text = []
@@ -145,15 +146,18 @@ def tokenize_add_label_batched(batch, few_shot_data, tokenizer, model):
 
 if __name__ == "__main__":
     set_start_method("spawn")
-    model_name = 'meta-llama/Llama-3.2-3B-Instruct'
+    cfg = OmegaConf.load("generate_records.yaml")
+    #model_name = 'meta-llama/Llama-3.2-3B-Instruct'
+    model_name = cfg.model.model_name
+    save_path = cfg.dataset.save_path
     tokenizer = AutoTokenizer.from_pretrained(model_name)
     #model = AutoModelForCausalLM.from_pretrained(
     #model_name,
     #torch_dtype=torch.bfloat16,
     #device_map="cuda")
     model = AutoModelForCausalLM.from_pretrained(
-    "/scratch/svaidy33/nlp_proj/content/test_model_starlre-5/epoch2",
-    device_map="cuda",
+    cfg.model.model_path,
+    device_map=cfg.runtime.device_map,
     )
     tokenizer.padding_side = "left"
     tokenizer.pad_token = tokenizer.eos_token
@@ -168,17 +172,17 @@ if __name__ == "__main__":
     train_dataset = train_dataset.map(
     tokenize_add_label_batched,
     batched=True,
-    batch_size=8,           # tune
+    batch_size=cfg.map_args.batch_size,           # tune
     fn_kwargs={"few_shot_data": few_shot_data, "tokenizer":tokenizer, "model":model},
     remove_columns=list(train_dataset.features),
     num_proc=None,              # single GPU-using process
-    cache_file_name='/scratch/svaidy33/gsm8k_cache/map_cache.arrow',
-    writer_batch_size=8
+    cache_file_name= cfg.dataset.cache_file_name,
+    writer_batch_size=cfg.map_args.writer_batch_size
     )
     print("processed")
 
 
-    save_path = "/scratch/svaidy33/gsm8k_processed_star1"
+    
     train_dataset.save_to_disk(save_path)
     print(f"Saved dataset to {save_path}")
 

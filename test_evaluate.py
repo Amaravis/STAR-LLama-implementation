@@ -25,6 +25,7 @@ from tqdm import tqdm
 from datasets import load_from_disk
 import random
 import numpy as np
+from omegaconf import OmegaConf
 
 
 def extract_reasoning_text(response):
@@ -138,7 +139,9 @@ def tokenize_add_label_single(batch, few_shot_data, tokenizer, model, generation
 
 
 if __name__ == "__main__":
-    model_name = 'meta-llama/Llama-3.2-3B-Instruct'
+    #model_name = 'meta-llama/Llama-3.2-3B-Instruct'
+    cfg = OmegaConf.load("test_evaluate.yaml")
+    model_name = cfg.model.model_name
     tokenizer = AutoTokenizer.from_pretrained(model_name)
     #model = AutoModelForCausalLM.from_pretrained(
     #model_name,
@@ -146,8 +149,8 @@ if __name__ == "__main__":
     #device_map="cuda")
     #"/content/drive/MyDrive/content/test_model/epoch2"
     model = AutoModelForCausalLM.from_pretrained(
-    "./content/test_model_starlre-5-2/epoch2",
-    device_map="cuda",
+    cfg.model.model_path,
+    device_map=cfg.runtime.device_map,
     torch_dtype=torch.bfloat16
     )
     tokenizer.padding_side = "left"

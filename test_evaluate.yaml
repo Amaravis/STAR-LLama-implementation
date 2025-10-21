@@ -1,0 +1,12 @@
+model:
+  model_name: "meta-llama/Llama-3.2-3B-Instruct"
+  model_path: "/scratch/svaidy33/nlp_proj/content/test_model_starlre-5-2/epoch2"
+
+dataset:
+  dataset_name: "openai/gsm8k"
+  dataset_config: "main"
+  split: "test"
+
+runtime:
+  start_method: "spawn"
+  device_map: "cuda"
