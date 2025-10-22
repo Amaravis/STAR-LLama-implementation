@@ -120,16 +120,24 @@ def tokenize_add_label_batched(batch, few_shot_data, tokenizer, model):
             reasoning_texts[i] = r
             predictions[i]     = pred  # not used for labels; we still train on gold
 
+    keep_indices = [
+        i for i in range(bsz)
+        if (predictions[i] or "").strip().lower() == targets[i].strip().lower()
+    ]
+
     # -------- 3) Build supervised targets (gold) and tokenize conversations --------
     input_ids_list, attention_masks_list, labels_list = [], [], []
 
-    for q, r_text, tgt in zip(questions, reasoning_texts, targets):
+    for i in keep_indices:
+        q = questions[i]
+        r_text = reasoning_texts[i] or ""   # make safe if None
+        tgt = targets[i]
+
         convo = [
             few_shot_data[0],
             {"role": "user", "content": q},
             {"role": "assistant", "content": f"{r_text}\n#### {tgt}"}
         ]
-        #print(convo)
         ids = tokenizer.apply_chat_template(
             convo, tokenize=True, add_generation_prompt=False
         )
@@ -142,7 +150,6 @@ def tokenize_add_label_batched(batch, few_shot_data, tokenizer, model):
         "attention_mask": attention_masks_list,
         "labels": labels_list,
     }
-
 
 if __name__ == "__main__":
     set_start_method("spawn")
